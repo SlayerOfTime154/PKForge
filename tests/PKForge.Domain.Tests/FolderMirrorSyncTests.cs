@@ -243,7 +243,7 @@ public sealed class FolderMirrorSyncTests : IDisposable
         var held = Assert.Single(device.Removed.List());
         Assert.Equal(Mon(25), device.Removed.Read(held));
 
-        device.Removed.Restore(held, device.Bank);
+        device.Removed.Restore(held, device.Bank, new ItemBankStore(Path.Combine(device.Root, "item-bank")));
         var back = Assert.Single(device.Bank.GetAll());
         Assert.Equal(Mon(25), device.Bank.GetData(back.Id));
         Assert.Equal((1, 4), (back.Box, back.Slot)); // the slot it left

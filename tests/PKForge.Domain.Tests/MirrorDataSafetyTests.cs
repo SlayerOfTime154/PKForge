@@ -348,6 +348,75 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.DoesNotContain(await service.ListAsync(), info => info.BackupId.Contains('/'));
     }
 
+    /// <summary>The Item Bank file is always there, empty after the deletion: what is put back joins it.</summary>
+    [Fact]
+    public async Task An_item_bank_deleted_in_the_folder_comes_back_from_recently_removed()
+    {
+        var folder = new MemoryFolder();
+        var a = NewDevice("a");
+        a.Items.Save(ItemBank.Empty.Deposit(MasterBall, "Master Ball", 7, "Emerald", 3));
+        await Sync(a, folder);
+        folder.Files.Remove(ItemBankMirrorSource.FolderPath);
+        await Sync(a, folder);
+        Assert.Equal(0, a.Items.Read().CountOf(MasterBall));
+        a.Items.Update(bank => bank.Deposit(Potion, "Potion", 2, "Emerald", 3)); // banked since
+
+        a.Removed.Restore(Assert.Single(a.Removed.List()), a.Bank, a.Items);
+
+        Assert.Equal((7, 2), (a.Items.Read().CountOf(MasterBall), a.Items.Read().CountOf(Potion)));
+        Assert.Empty(a.Removed.List());
+        Assert.Equal([a.Items.FilePath], Directory.GetFiles(a.Items.Root));
+    }
+
+    [Fact]
+    public void An_item_bank_that_cannot_be_put_back_stays_in_recently_removed()
+    {
+        var a = NewDevice("a");
+        a.Removed.Put([1, 2, 3], ItemBankMirrorSource.FolderPath, null, a.Items.FilePath, Now);
+
+        Assert.Throws<InvalidOperationException>(() => a.Removed.Restore(Assert.Single(a.Removed.List()), a.Bank, a.Items));
+
+        Assert.Single(a.Removed.List());
+    }
+
+    /// <summary>PKForge reads one file there: the one put back takes its name, and the one it replaces is held.</summary>
+    [Fact]
+    public async Task A_file_the_folder_replaced_comes_back_under_its_own_name()
+    {
+        var a = NewDevice("a");
+        var presets = Path.Combine(a.Root, "item-presets.json");
+        Directory.CreateDirectory(a.Root);
+        File.WriteAllText(presets, "old");
+        IMirrorSource[] sources = [new FileMirrorSource("Items/item-presets.json", presets, a.Removed, null, () => Now)];
+        var folder = new MemoryFolder();
+        var (_, state) = await FolderMirrorSync.SyncAsync(folder, "tree", sources, null, Now);
+        folder.Put("Items/item-presets.json", Encoding.UTF8.GetBytes("new"));
+        await FolderMirrorSync.SyncAsync(folder, "tree", sources, state, Now);
+        Assert.Equal("new", File.ReadAllText(presets));
+
+        a.Removed.Restore(Assert.Single(a.Removed.List()), a.Bank, a.Items);
+
+        Assert.Equal("old", File.ReadAllText(presets));
+        Assert.Equal("new", Encoding.UTF8.GetString(a.Removed.Read(Assert.Single(a.Removed.List()))));
+        Assert.False(File.Exists(Path.Combine(a.Root, "item-presets (2).json")));
+    }
+
+    /// <summary>The album shows every photo of its folder, so both versions stay.</summary>
+    [Fact]
+    public void A_photo_put_back_stands_beside_the_one_that_took_its_name()
+    {
+        var a = NewDevice("a");
+        Directory.CreateDirectory(a.Album);
+        var photo = Path.Combine(a.Album, "1.jpg");
+        File.WriteAllBytes(photo, [2]);
+        a.Removed.Put([1], "Album/1.jpg", null, photo, Now);
+
+        a.Removed.Restore(Assert.Single(a.Removed.List()), a.Bank, a.Items);
+
+        Assert.Equal([2], File.ReadAllBytes(photo));
+        Assert.Equal([1], File.ReadAllBytes(Path.Combine(a.Album, "1 (2).jpg")));
+    }
+
     [Fact]
     public void A_recently_removed_note_naming_another_file_is_ignored()
     {

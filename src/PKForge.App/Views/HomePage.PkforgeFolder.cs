@@ -120,7 +120,8 @@ public sealed partial class HomePage
     private async Task ShowRecentlyRemovedAsync()
     {
         var bank = IPlatformApplication.Current?.Services.GetService<IBankService>();
-        if (bank is null) return;
+        var itemBank = IPlatformApplication.Current?.Services.GetService<PKForge.Infrastructure.ItemBankStore>();
+        if (bank is null || itemBank is null) return;
         while (true)
         {
             var items = PkforgeFolder.RecentlyRemoved.List();
@@ -131,13 +132,14 @@ public sealed partial class HomePage
             options.Insert(0, new PadOption($"Put all {items.Count} back", IconPath: "import"));
             var choice = await PadMenu.ShowAsync(_hostGrid, "Recently removed", "Each is kept 30 days.", [.. options]);
             if (choice is null) return;
-            var picked = choice.StartsWith("Put all ") ? items : items.Where(i => Path.GetFileName(i.FolderPath) == choice).Take(1).ToList();
+            // Files oldest first: of several versions of one, the newest is the one left in use.
+            var picked = choice.StartsWith("Put all ") ? [.. items.OrderBy(i => i.Info is null ? i.RemovedUtc : default)] : items.Where(i => Path.GetFileName(i.FolderPath) == choice).Take(1).ToList();
             var restored = 0;
             foreach (var item in picked)
             {
                 try
                 {
-                    PkforgeFolder.RecentlyRemoved.Restore(item, bank);
+                    PkforgeFolder.RecentlyRemoved.Restore(item, bank, itemBank);
                     restored++;
                 }
                 catch (Exception error) when (error is IOException or InvalidOperationException)

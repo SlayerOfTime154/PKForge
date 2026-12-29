@@ -61,10 +61,12 @@ public sealed class RecentlyRemovedStore(string directory)
         return old.Count;
     }
 
-    /// <summary>Puts an item back: a Pokémon into the first free Bank slot, a file at its private path.</summary>
-    public void Restore(Item item, IBankService bank)
+    /// <summary>Puts an item back: a Pokémon into the first free Bank slot, an Item Bank into the one in
+    /// use, a file at its private path. An item that can't be put back stays in the list.</summary>
+    public void Restore(Item item, IBankService bank, ItemBankStore items)
     {
         ArgumentNullException.ThrowIfNull(bank);
+        ArgumentNullException.ThrowIfNull(items);
         var bytes = Read(item);
         if (item.Info is { } info)
         {
@@ -74,10 +76,25 @@ public sealed class RecentlyRemovedStore(string directory)
             var free = box >= 0 && slot >= 0 && !bank.LockedBoxes.Contains(box) && !bank.GetAll().Any(e => e.Box == box && e.Slot == slot);
             bank.AddMany([free ? new BankDeposit(bytes, info, box, slot) : new BankDeposit(bytes, info)]);
         }
+        else if (string.Equals(item.FolderPath, ItemBankMirrorSource.FolderPath, StringComparison.OrdinalIgnoreCase))
+        {
+            // Its file is never gone: a deletion in the folder leaves an empty bank, which may hold items again.
+            var held = ItemBankStore.Parse(bytes) ?? throw new InvalidOperationException("This Item Bank can't be read.");
+            try { items.Merge(held.Bank); }
+            catch (Exception error) when (error is JsonException or InvalidDataException)
+            {
+                throw new InvalidOperationException("The Item Bank here can't be read.", error);
+            }
+        }
         else if (item.LocalPath is { } path)
         {
             System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            AtomicFile.Write(File.Exists(path) ? UniqueBeside(path) : path, bytes);
+            var taken = File.Exists(path);
+            // The album and Pokémon History read every file of their folder; anything else is read by its one name.
+            var beside = taken && (item.FolderPath.StartsWith("Album/", StringComparison.OrdinalIgnoreCase)
+                || item.FolderPath.StartsWith(HistoryMirrorSource.Root, StringComparison.OrdinalIgnoreCase));
+            if (taken && !beside) Put(File.ReadAllBytes(path), item.FolderPath, null, path, DateTimeOffset.UtcNow);
+            AtomicFile.Write(beside ? UniqueBeside(path) : path, bytes);
         }
         Forget(item);
     }
