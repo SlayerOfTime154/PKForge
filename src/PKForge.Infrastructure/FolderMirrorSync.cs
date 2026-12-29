@@ -91,7 +91,7 @@ public static class FolderMirrorSync
 {
     public const string ReadmePath = "README.txt";
 
-    /// <summary>Below this many files gone at once, a player may well have deleted them all.</summary>
+    /// <summary>Below this many files gone at once, a player may well have deleted them, unless none is left.</summary>
     private const int FewestLost = 10;
 
     public static async Task<(MirrorReport Report, MirrorState State)> SyncAsync(
@@ -129,12 +129,17 @@ public static class FolderMirrorSync
 
         // Files a person deletes or moves go a few at a time, or keep their content somewhere else in the
         // folder. Nearly all of them gone at once is a folder emptied or not loaded yet: it is filled again.
+        // Judged for each source too, so an emptied Bank/ is not hidden by the photos beside it.
         var contents = remote.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var settled = records.Where(pair => OwnerOf(sources, pair.Key) is not null).ToList();
         var lost = settled.Where(pair => !remote.ContainsKey(pair.Key) && !contents.Contains(pair.Value.Hash)).Select(pair => pair.Key).ToList();
-        var putBack = lost.Count >= FewestLost && lost.Count >= settled.Count * 0.9;
-        if (putBack)
-            foreach (var path in lost) records.Remove(path);
+        bool Emptied(int gone, int held) => gone >= 2 && gone == held || gone >= FewestLost && gone >= held * 0.9;
+        if (!Emptied(lost.Count, settled.Count))
+            lost = [.. lost.GroupBy(path => OwnerOf(sources, path)!)
+                .Where(gone => Emptied(gone.Count(), settled.Count(pair => OwnerOf(sources, pair.Key) == gone.Key)))
+                .SelectMany(gone => gone)];
+        var putBack = lost.Count > 0;
+        foreach (var path in lost) records.Remove(path);
 
         // A second pass settles what the first one changed (a dropped .pk takes its Bank name).
         for (var pass = 0; pass < 2; pass++)

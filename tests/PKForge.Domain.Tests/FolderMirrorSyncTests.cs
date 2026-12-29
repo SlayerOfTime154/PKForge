@@ -377,6 +377,32 @@ public sealed class FolderMirrorSyncTests : IDisposable
         Assert.Equal((0, 0, 0, false), (again.Pushed, again.Pulled, again.DeletedRemote, again.FolderHadLostItsFiles));
     }
 
+    /// <summary>The Bank's folder alone is emptied: what stands beside it (photos) must not count as the
+    /// Bank's own files, and a small Bank is protected as a large one is.</summary>
+    [Theory]
+    [InlineData(100, 20)]
+    [InlineData(9, 0)]
+    [InlineData(2, 1)]
+    public async Task An_emptied_bank_folder_is_filled_again_whatever_else_the_folder_holds(int pokemon, int photos)
+    {
+        var device = NewDevice("a");
+        Fill(device, pokemon);
+        var album = Path.Combine(device.Root, "album");
+        Directory.CreateDirectory(album);
+        for (var i = 0; i < photos; i++) File.WriteAllBytes(Path.Combine(album, $"{i}.jpg"), [0xFF, (byte)i]);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+        var before = Contents(device.Bank);
+
+        foreach (var path in folder.Files.Keys.Where(k => k.StartsWith("Bank/")).ToList()) folder.Files.Remove(path);
+        var report = await Sync(device, folder);
+
+        Assert.Equal(before, Contents(device.Bank));
+        Assert.Empty(device.Removed.List());
+        Assert.True(report.FolderHadLostItsFiles);
+        Assert.Equal(pokemon, folder.Files.Keys.Count(k => k.EndsWith(".pk7")));
+    }
+
     [Fact]
     public async Task A_whole_box_folder_moved_there_still_moves_its_pokemon()
     {
