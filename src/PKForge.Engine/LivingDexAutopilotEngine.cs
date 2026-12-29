@@ -543,7 +543,7 @@ public sealed class LivingDexExecutor(
             var cancelled = error is OperationCanceledException;
             var rolledBack = written.Count > 0 || bankAdded.Count > 0 || bankArranged;
             progress?.Report(new LivingDexProgress(LivingDexPhase.RollingBack, done, total, "Undoing every change…"));
-            var rollbackError = await RollbackAsync(written, bankAdded, bankArranged ? staging.BankArranges : []).ConfigureAwait(false);
+            var rollbackError = await RollbackAsync(written, [.. bankAdded.Zip(staging.BankAdds, (id, add) => (id, add.Step.SourceId))], bankArranged ? staging.BankArranges : []).ConfigureAwait(false);
             staging.Committed = true;
             var outcomes = staging.Outcomes.Select(o => o.Status == LivingDexStepStatus.Staged
                 ? o with { Status = LivingDexStepStatus.Failed, Message = cancelled ? "Canceled." : "Undone." } : o).ToList();
@@ -595,12 +595,14 @@ public sealed class LivingDexExecutor(
         bank!.Place([.. staging.BankArranges.Select(a => (a.Id, a.To.Box, a.To.Slot))]);
     }
 
-    /// <summary>Puts every written save back to its original bytes (newest first) and undoes the Bank.
+    /// <summary>Puts every written save back to its original bytes (newest first) and undoes the Bank,
+    /// which keeps what came from a save that could not be put back: it may hold the only copy.
     /// Returns the first problem, or null when everything was restored.</summary>
     private async Task<string?> RollbackAsync(List<(LivingDexStaging.SaveState State, byte[] Candidate)> written,
-        List<Guid> bankAdded, IReadOnlyList<(Guid Id, SlotRef From, SlotRef To)> arranged)
+        IReadOnlyList<(Guid Id, string? SourceId)> bankAdded, IReadOnlyList<(Guid Id, SlotRef From, SlotRef To)> arranged)
     {
         string? problem = null;
+        var notPutBack = new HashSet<string>(StringComparer.Ordinal);
         for (var i = written.Count - 1; i >= 0; i--)
         {
             var (state, candidate) = written[i];
@@ -613,13 +615,18 @@ public sealed class LivingDexExecutor(
             }
             catch (Exception error)
             {
+                notPutBack.Add(state.Save.DocumentId);
                 problem ??= $"{state.Save.GameLabel}: {ErrorText.Plain(error)}";
             }
         }
         try
         {
-            if (bankAdded.Count > 0) bank?.RemoveMany(bankAdded);
-            if (arranged.Count > 0) bank?.Place([.. arranged.Select(a => (a.Id, a.From.Box, a.From.Slot))]);
+            var undone = bankAdded.Where(added => added.SourceId is null || !notPutBack.Contains(added.SourceId)).Select(added => added.Id).ToList();
+            var kept = bankAdded.Count - undone.Count;
+            if (kept > 0) problem += $" {kept} Pokémon moved to the Bank stay there.";
+            if (undone.Count > 0) bank?.RemoveMany(undone);
+            // A Pokémon that stays may stand where a rearranged one was: the others then keep their new places.
+            if (arranged.Count > 0 && kept == 0) bank?.Place([.. arranged.Select(a => (a.Id, a.From.Box, a.From.Slot))]);
         }
         catch (Exception error)
         {

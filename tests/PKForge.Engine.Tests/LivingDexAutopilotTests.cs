@@ -57,6 +57,8 @@ public sealed class LivingDexAutopilotTests : IDisposable
     {
         public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
         public string? FailWritesTo { get; set; }
+        /// <summary>The storage grant is revoked for every save after this many writes.</summary>
+        public int? WritesLeft { get; set; }
         /// <summary>The next writes to it that stop halfway.</summary>
         public (string? Id, int Times) Cut { get; set; }
         public List<string> Writes { get; } = [];
@@ -67,6 +69,11 @@ public sealed class LivingDexAutopilotTests : IDisposable
         public ValueTask WriteAtomicallyAsync(string documentId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
         {
             if (documentId == FailWritesTo) throw new IOException("The storage grant was revoked.");
+            if (WritesLeft is { } left)
+            {
+                if (left == 0) throw new IOException("The storage grant was revoked.");
+                WritesLeft = left - 1;
+            }
             Writes.Add(documentId);
             Files[documentId] = bytes.ToArray();
             if (Cut is { Times: > 0 } cut && cut.Id == documentId)
@@ -216,6 +223,68 @@ public sealed class LivingDexAutopilotTests : IDisposable
         Assert.Equal(whole, result.Summary.Contains("Every save was put back exactly as it was.", StringComparison.Ordinal));
         Assert.Equal(!whole, result.Summary.Contains("Restore points", StringComparison.Ordinal));
         Assert.Contains(await world.Backups.ListAsync(), point => point.DocumentId == SourceId);
+    }
+
+    /// <summary>The first save has let its Pokémon go to the Bank, the second can't be written, and the first
+    /// can't be put back either: the Bank then holds the only copies, and keeps them.</summary>
+    [Fact]
+    public async Task TheBankKeepsWhatCameFromASaveThatCouldNotBePutBack()
+    {
+        const string thirdId = "content://saves/white2b.sav";
+        var world = Build();
+        AddSave(world, thirdId, Machop);
+        var plan = PlanIntoTheBank(world);
+        world.Access.WritesLeft = 1;
+
+        var result = await world.Executor.ApplyAsync(plan, world.Saves);
+
+        Assert.False(result.Committed);
+        Assert.Equal([SourceId], world.Access.Writes);
+        using var source = Open(world, SourceId);
+        Assert.Equal([Pikachu, Kadabra], BoxSpecies(source)); // two of its three Kadabra are gone from it
+        // They are in the Bank, one of them evolved. The Machop never left its save: no copy stays.
+        Assert.Equal([Squirtle, Kadabra, Alakazam], world.Bank.GetAll().Select(e => e.Info.Species).Order());
+        using var third = Open(world, thirdId);
+        Assert.Equal([Machop, Machop, Machop], BoxSpecies(third));
+        Assert.Contains("2 Pokémon moved to the Bank stay there.", result.Summary);
+    }
+
+    [Fact]
+    public async Task TheResultCountsWhatStaysInTheBankFromEverySaveThatCouldNotBePutBack()
+    {
+        const ushort pidgey = 16;
+        const string pidgeyId = "content://saves/white2b.sav", machopId = "content://saves/white2c.sav";
+        var world = Build();
+        AddSave(world, pidgeyId, pidgey);
+        AddSave(world, machopId, Machop);
+        var plan = PlanIntoTheBank(world);
+        world.Access.WritesLeft = 2; // the third save can't be written, and neither of the two before can be put back
+
+        var result = await world.Executor.ApplyAsync(plan, world.Saves);
+
+        Assert.False(result.Committed);
+        Assert.Equal([pidgeyId, SourceId], world.Access.Writes);
+        Assert.Equal([Squirtle, pidgey, Kadabra, Alakazam], world.Bank.GetAll().Select(e => e.Info.Species).Order());
+        Assert.Matches(@"\b3 Pokémon moved", result.Summary);
+    }
+
+    /// <summary>One more save, with three of a species: one of them can leave it.</summary>
+    private void AddSave(World world, string id, ushort species)
+    {
+        world.Access.Files[id] = Save("Mei", (0, 0, species), (0, 1, species), (0, 2, species));
+        world.Saves[id] = new(id, Path.GetFileName(id), "Pokémon White 2", EmulatorKind.MelonDS, false, null, 5);
+    }
+
+    private LivingDexPlan PlanIntoTheBank(World world)
+    {
+        var sources = new List<LivingDexSource>();
+        foreach (var (id, bytes) in world.Access.Files)
+        {
+            using var session = _engine.OpenSession(bytes, world.Saves[id].EngineHint, world.Saves[id].Format);
+            sources.Add(LivingDexSources.FromSession(id, id, session, bytes));
+        }
+        sources.Add(LivingDexSources.FromBank(world.Bank));
+        return LivingDexPlanner.Plan(LivingDexCatalogBuilder.Build(), sources, new LivingDexOptions(LivingDexPlanner.BankId));
     }
 
     [Fact]
