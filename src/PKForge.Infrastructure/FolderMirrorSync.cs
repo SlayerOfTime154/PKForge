@@ -58,16 +58,23 @@ public sealed class MirrorState
 {
     public Dictionary<string, MirrorRecord> Records { get; init; } = new(MirrorPlan.PathComparer);
 
+    /// <summary>The folder these records were agreed with; null in a file written before it was kept.</summary>
+    public string? TreeId { get; init; }
+
     public static MirrorState? Load(string path)
     {
         try
         {
             if (!File.Exists(path)) return null;
-            var records = JsonSerializer.Deserialize<Dictionary<string, MirrorRecord>>(File.ReadAllText(path));
+            using var file = JsonDocument.Parse(File.ReadAllText(path));
+            // Older files are the records alone, by folder path: none of those is called "Records".
+            var named = file.RootElement.ValueKind == JsonValueKind.Object && file.RootElement.TryGetProperty(nameof(Records), out _);
+            var records = (named ? file.RootElement.GetProperty(nameof(Records)) : file.RootElement).Deserialize<Dictionary<string, MirrorRecord>>();
             // A record without a hash is no agreement: that path is treated as never synced (a union).
             return records is null ? null : new MirrorState
             {
                 Records = new(records.Where(pair => pair.Value?.Hash is { Length: > 0 }), MirrorPlan.PathComparer),
+                TreeId = named && file.RootElement.TryGetProperty(nameof(TreeId), out var tree) && tree.ValueKind == JsonValueKind.String ? tree.GetString() : null,
             };
         }
         catch (Exception error) when (error is JsonException or IOException or NotSupportedException)
@@ -78,7 +85,7 @@ public sealed class MirrorState
 
     public void Save(string path)
     {
-        AtomicFile.WriteText(path, JsonSerializer.Serialize(Records));
+        AtomicFile.WriteText(path, JsonSerializer.Serialize(new { TreeId, Records }));
     }
 }
 
@@ -98,6 +105,8 @@ public static class FolderMirrorSync
         IFolderTreeAccess folder, string treeId, IReadOnlyList<IMirrorSource> sources, MirrorState? previous,
         DateTimeOffset now, CancellationToken cancellationToken = default)
     {
+        // What another folder agreed on says nothing of this one: what it lacks was not deleted there.
+        if (previous?.TreeId is { } agreedWith && agreedWith != treeId) previous = null;
         var records = new Dictionary<string, MirrorRecord>(previous?.Records ?? [], MirrorPlan.PathComparer);
         var firstSync = previous is null;
         int pushed = 0, pulled = 0, deletedRemote = 0, removed = 0;
@@ -308,7 +317,7 @@ public static class FolderMirrorSync
 
         var report = new MirrorReport(now, pushed, pulled, deletedRemote, removed, conflicts,
             [.. leftAlone.Select(pair => $"{pair.Key}: {pair.Value}")], FolderHadLostItsFiles: putBack);
-        return (report, new MirrorState { Records = records });
+        return (report, new MirrorState { Records = records, TreeId = treeId });
     }
 
     /// <summary>

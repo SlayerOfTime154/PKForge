@@ -291,6 +291,52 @@ public sealed class FolderMirrorSyncTests : IDisposable
         Assert.True(folder.Files.ContainsKey("Album/old.jpg"));
     }
 
+    /// <summary>A sync of the old folder that ends after the player chose another one writes its state back.
+    /// The new folder lacks what that state agreed on: nothing was deleted there.</summary>
+    [Fact]
+    public async Task The_state_of_another_folder_makes_a_first_sync()
+    {
+        var device = NewDevice("a");
+        Fill(device, 20);
+        var old = new MemoryFolder();
+        var path = Path.Combine(_root, "mirror-state.json");
+        var (_, oldState) = await FolderMirrorSync.SyncAsync(old, "old-tree", device.Sources, null, Now);
+        oldState.Save(path);
+        var before = Contents(device.Bank);
+
+        var chosen = new MemoryFolder();
+        foreach (var slot in new[] { 1, 2, 3 }) chosen.Put(File_(slot, slot), old.Files[File_(slot, slot)].Bytes);
+        var (report, state) = await FolderMirrorSync.SyncAsync(chosen, "new-tree", device.Sources, MirrorState.Load(path), Now);
+
+        Assert.Equal(before, Contents(device.Bank));
+        Assert.Empty(device.Removed.List());
+        Assert.Equal((17, 0), (report.Pushed, report.MovedToRecentlyRemoved));
+
+        // The state is the new folder's now: a deletion there counts again.
+        state.Save(path);
+        chosen.Files.Remove(File_(3, 3));
+        await FolderMirrorSync.SyncAsync(chosen, "new-tree", device.Sources, MirrorState.Load(path), Now);
+        Assert.Equal(19, device.Bank.Count);
+    }
+
+    /// <summary>States written before they named their folder are kept: a release made since the last sync stays one.</summary>
+    [Fact]
+    public async Task A_state_that_names_no_folder_is_still_used()
+    {
+        var device = NewDevice("a");
+        var entries = Fill(device, 3);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+        var path = Path.Combine(_root, "mirror-state.json");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(device.State!.Records));
+
+        device.Bank.RemoveMany([entries[0].Id]);
+        await FolderMirrorSync.SyncAsync(folder, "tree", device.Sources, MirrorState.Load(path), Now);
+
+        Assert.Equal(2, device.Bank.Count);
+        Assert.False(folder.Files.ContainsKey(File_(1, 1)));
+    }
+
     [Fact]
     public async Task A_conflict_keeps_both_copies()
     {
