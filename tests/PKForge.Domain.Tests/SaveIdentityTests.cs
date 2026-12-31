@@ -287,6 +287,29 @@ public sealed class JsonSaveIdentityStoreTests : IDisposable
         File.WriteAllText(PathName, "{ not json");
         Assert.Null(new JsonSaveIdentityStore(PathName).Get("doc"));
     }
+
+    [Fact]
+    public void AFileThatCannotBeReadForAMomentKeepsItsNames()
+    {
+        var before = new JsonSaveIdentityStore(PathName);
+        before.Set(new SaveIdentity("kept", DisplayName: "Kept"));
+        before.Set(new SaveIdentity("reset", DisplayName: "Reset"));
+
+        JsonSaveIdentityStore store;
+        using (new FileStream(PathName, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            store = new JsonSaveIdentityStore(PathName);
+            store.Set(new SaveIdentity("new", DisplayName: "New"));
+            store.Set(new SaveIdentity("reset"));
+            Assert.Equal("New", store.Get("new")?.DisplayName);
+        }
+
+        Assert.Equal("Kept", store.Get("kept")?.DisplayName);
+        var again = new JsonSaveIdentityStore(PathName);
+        Assert.Equal("Kept", again.Get("kept")?.DisplayName);
+        Assert.Equal("New", again.Get("new")?.DisplayName);
+        Assert.Null(again.Get("reset"));
+    }
 }
 
 public sealed class EmulatorSaveHintTests
