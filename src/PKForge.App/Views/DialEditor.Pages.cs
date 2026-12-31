@@ -202,7 +202,7 @@ internal sealed partial class DialEditor
     private void Stats()
     {
         var d = _detail;
-        var limits = Session.GetTuneLimits(_box, _slot);
+        var limits = Session.GetTuneLimits(_box, _slot).InHaX(Services.HaXMode.IsOn);
         var now = TuneValues.Of(Session, _box, _slot, d, limits.Kind);
         var classic = limits.GameBoy;
         var b = Session.GetBaseStatsAt(_box, _slot);

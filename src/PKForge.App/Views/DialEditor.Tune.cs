@@ -53,7 +53,7 @@ internal sealed partial class DialEditor
     /// <summary>Gives a stat one value, as close to it as the game and what is left allow.</summary>
     private void Write(TunePart part, int stat, int value)
     {
-        var limits = Session.GetTuneLimits(_box, _slot);
+        var limits = Session.GetTuneLimits(_box, _slot).InHaX(Services.HaXMode.IsOn);
         var now = TuneValues.Of(Session, _box, _slot, Session.ReadEntity(_box, _slot), limits.Kind);
         value = part == TunePart.IVs && limits.IvChoices is { } choices ? choices[stat].MinBy(iv => Math.Abs(iv - value)) : Math.Clamp(value, 0, Math.Max(now.Of(part)[stat], TuneMath.Reach(limits, now, part, stat)));
         if (value != now.Of(part)[stat]) Apply(TuneChange.Between(limits, now, TuneMath.Set(limits, now, part, stat, value)));

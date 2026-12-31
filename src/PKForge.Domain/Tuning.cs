@@ -167,6 +167,9 @@ public sealed record TuneLimits(TrainingKind Kind, int IvMax, int TrainingMax, i
     public int Whole(TunePart part, TuneValues values) =>
         part == TunePart.Training && TrainingTotal is { } total ? total : Enumerable.Range(0, 6).Sum(stat => Most(part, stat, values));
 
+    /// <summary>These limits in HaX mode: the six stats no longer share a total, each keeps its own most.</summary>
+    public TuneLimits InHaX(bool on) => on ? this with { TrainingTotal = null } : this;
+
     /// <summary>All four parts held by the same reason, or free when it is null.</summary>
     public TuneLimits Locked(string? why) => this with { LevelWhy = why, NatureWhy = why, IvWhy = why, TrainingWhy = why };
 }

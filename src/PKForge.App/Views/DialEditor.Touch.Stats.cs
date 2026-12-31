@@ -193,7 +193,7 @@ internal sealed partial class DialEditor
 
     private void ReadStats()
     {
-        var limits = Session.GetTuneLimits(_box, _slot);
+        var limits = Session.GetTuneLimits(_box, _slot).InHaX(Services.HaXMode.IsOn);
         _tune = new(limits, TuneValues.Of(Session, _box, _slot, _detail, limits.Kind), limits.GameBoy ? "DV" : "IV",
             limits.Kind switch { TrainingKind.StatExp => "Exp", TrainingKind.Awakening => "AV", TrainingKind.Grit => "Grit", _ => "EV" },
             limits is { Kind: TrainingKind.EVs, TrainingWhy: null } && Ask(() => StrategyService.GameOf(Session)) is not null);
@@ -312,7 +312,7 @@ internal sealed partial class DialEditor
     private async Task ReadyAsync()
     {
         var part = PartOf(_num);
-        var limits = Session.GetTuneLimits(_box, _slot);
+        var limits = Session.GetTuneLimits(_box, _slot).InHaX(Services.HaXMode.IsOn);
         var now = TuneValues.Of(Session, _box, _slot, Session.ReadEntity(_box, _slot), limits.Kind);
         Func<int, IReadOnlyList<int>?>? power = limits.IvChoices is null && InfoPickers.Info is { } info && info.GetHiddenPowerType(Session, now.IVs) is not null ? type => info.GetIVsForHiddenPower(Session, now.IVs, type) : null;
         var sets = part == TunePart.Training ? ReadySets.Training(limits, now) : ReadySets.IVs(limits, now, power);

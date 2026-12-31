@@ -166,6 +166,29 @@ public sealed class TuneLimitsTests
         Assert.Equal(game is not (GameVersion.RD or GameVersion.C), limits.HasNature);
     }
 
+    [Theory]
+    [InlineData(GameVersion.E)]
+    [InlineData(GameVersion.B2)]
+    [InlineData(GameVersion.ZA)]
+    public void HaX_mode_fills_all_six_stats_past_the_total_and_the_slot_keeps_them(GameVersion game)
+    {
+        using var session = (SaveEngineSession)new SaveEngine().OpenBlankSession(game);
+        session.SetEntity(0, 0, StatBenchTests.Random(session.SaveFile, new Random(5)));
+        var limits = session.GetTuneLimits(0, 0);
+        Assert.Equal(limits, limits.InHaX(false));
+
+        limits = limits.InHaX(true);
+        var before = TuneValues.Of(session, 0, 0, session.ReadEntity(0, 0), limits.Kind);
+        var after = before with { Training = [0, 0, 0, 0, 0, 0] };
+        for (var stat = 0; stat < 6; stat++)
+            after = TuneMath.Set(limits, after, TunePart.Training, stat, TuneMath.Turn(limits, after, TunePart.Training, stat, 2));
+        session.ApplyEdit(0, 0, TuneChange.Between(limits, before, after).Edit!);
+
+        Assert.Equal([252, 252, 252, 252, 252, 252], session.ReadEntity(0, 0).EVs);
+        Assert.Null(limits.Left(after));
+        Assert.Equal(1512, limits.Whole(TunePart.Training, after));
+    }
+
     /// <summary>A number of the editor's page, turned to its most, to its least, one step, and put back: the slot holds just what the page says.</summary>
     [Theory]
     [InlineData(GameVersion.RD)]

@@ -58,7 +58,7 @@ internal sealed partial class TuneWheel : DialScreen<bool>
         _target = target;
         var (session, detail) = (target.Session, target.Detail);
         _bench = NaturePicker.Service?.BenchFor(session, target.Box, target.Slot);
-        _limits = _bench?.Limits ?? session.GetTuneLimits(target.Box, target.Slot);
+        _limits = (_bench?.Limits ?? session.GetTuneLimits(target.Box, target.Slot)).InHaX(Services.HaXMode.IsOn);
         _now = _entry = _bench?.Stored ?? TuneValues.Of(session, target.Box, target.Slot, detail, _limits.Kind);
         _before = _bench?.Stats(_entry) ?? [0, 0, 0, 0, 0, 0];
         _side = _bench?.Side(_entry);
