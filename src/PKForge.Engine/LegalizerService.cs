@@ -308,6 +308,9 @@ public sealed partial class LegalizerService : ILegalizerService
     /// <summary>What Auto-Legality needs comes after: this search leaves it the time.</summary>
     private const int OriginSeconds = 6;
 
+    /// <summary>Searches for one shiny shadow Pokémon. One search misses the rarest more often than not: with 60 about one in a thousand still is.</summary>
+    private const int ShadowTries = 60;
+
     private static PKM? RegenerateAtOrigin(SaveFile save, ITrainerInfo trainer, PKM current, ushort[] moves, Shiny shinyKind, Stopwatch clock, IEncounterable? older)
     {
         if (clock.Elapsed.TotalSeconds >= OriginSeconds) return null;
@@ -333,7 +336,15 @@ public sealed partial class LegalizerService : ILegalizerService
                 Gender = gender is 0 or 1 && EntityGender.GetGenderRatio(encounter.Species) is > PersonalInfo.RatioMagicMale and < PersonalInfo.RatioMagicFemale
                     ? (Gender)gender : Gender.Random,
             };
-            try { made = encounter.ConvertToPKM(trainer, criteria); }
+            try
+            {
+                made = encounter.ConvertToPKM(trainer, criteria);
+                // PKHeX gives up on a shiny shadow Pokémon after a million rolls and hands over any other one: a rare
+                // nature and gender need more, or it would come back as the player's own.
+                for (var tries = 1; tries < ShadowTries && encounter is IShadow3 && encounter.Shiny != Shiny.Never
+                     && !IsShinyAsAsked(made, current.IsShiny, shinyKind) && clock.Elapsed.TotalSeconds < OriginSeconds; tries++)
+                    made = encounter.ConvertToPKM(trainer, criteria);
+            }
             catch (ArgumentException) { continue; }
             if (made.GetType() != current.GetType())
             {

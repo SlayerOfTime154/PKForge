@@ -165,6 +165,23 @@ public sealed class LegalizeEdgeTests
         Assert.Equal(("Wes", (ushort)4242, (ushort)1717), (after.OriginalTrainerName, after.TID16, after.SID16));
     }
 
+    /// <summary>One Togetic in eight is female: with its nature and its shine, that is more than one search of PKHeX's may find.</summary>
+    [Fact]
+    public void A_rare_shiny_shadow_pokemon_keeps_its_trainer_every_time()
+    {
+        var wes = new SimpleTrainerInfo(GameVersion.CXD) { OT = "Wes", TID16 = 4242, SID16 = 1717, Language = 2 };
+        var shadow = EncounterSearch.Find(new CK3 { Species = (ushort)Species.Togetic, CurrentLevel = 100, Version = GameVersion.CXD }, wes, Array.Empty<ushort>(), e => e is IShadow3, 4, GameVersion.CXD).First();
+        var caught = EntityConverter.ConvertToType(shadow.ConvertToPKM(wes, new EncounterCriteria { Gender = Gender.Female }), typeof(PK4), out _);
+        Assert.NotNull(caught);
+        Assert.Equal(1, caught.Gender);
+        caught.SetShiny();
+        Assert.Equal(1, caught.Gender);
+
+        var trainers = Enumerable.Range(0, 40).Select(_ => Legal(Legalize(Blank(GameVersion.Pt), caught.Clone())).OriginalTrainerName).ToArray();
+
+        Assert.All(trainers, name => Assert.Equal("Wes", name));
+    }
+
     [Theory]
     [InlineData(Species.Garchomp)]
     [InlineData(Species.Gardevoir)]
