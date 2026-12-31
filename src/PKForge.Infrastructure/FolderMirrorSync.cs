@@ -121,9 +121,12 @@ public static class FolderMirrorSync
         // stamps are recorded, so an edit made in the folder while the sync runs is read next time.
         var listed = new Dictionary<string, FolderEntry>(MirrorPlan.PathComparer);
         var written = new HashSet<string>(MirrorPlan.PathComparer);
+        // Paths here ignore case. Two files of one such name can't be told apart: neither is touched, nor PKForge's own.
+        foreach (var same in listing.Where(file => OwnerOf(sources, file.Path) is not null).GroupBy(file => file.Path, MirrorPlan.PathComparer))
+            if (same.Skip(1).Any()) leftAlone[same.Key] = "the folder holds this name more than once (upper and lower case count as the same)";
         foreach (var file in listing)
         {
-            if (OwnerOf(sources, file.Path) is null) continue;
+            if (OwnerOf(sources, file.Path) is null || leftAlone.ContainsKey(file.Path)) continue;
             listed[file.Path] = file;
             if (records.TryGetValue(file.Path, out var known) && known.RemoteSize == file.Size
                 && known.RemoteModifiedMs == file.Modified.ToUnixTimeMilliseconds())
@@ -140,7 +143,7 @@ public static class FolderMirrorSync
         // folder. Nearly all of them gone at once is a folder emptied or not loaded yet: it is filled again.
         // Judged for each source too, so an emptied Bank/ is not hidden by the photos beside it.
         var contents = remote.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var settled = records.Where(pair => OwnerOf(sources, pair.Key) is not null).ToList();
+        var settled = records.Where(pair => OwnerOf(sources, pair.Key) is not null && !leftAlone.ContainsKey(pair.Key)).ToList();
         var lost = settled.Where(pair => !remote.ContainsKey(pair.Key) && !contents.Contains(pair.Value.Hash)).Select(pair => pair.Key).ToList();
         bool Emptied(int gone, int held) => gone >= 2 && gone == held || gone >= FewestLost && gone >= held * 0.9;
         if (!Emptied(lost.Count, settled.Count))
@@ -292,10 +295,10 @@ public static class FolderMirrorSync
         // next sync reads it once (a stamp listed now could already belong to someone else's edit).
         // Neither does a change left alone there: under its stamp the agreed hash would hide it for good.
         var after = await folder.ListTreeAsync(treeId, cancellationToken).ConfigureAwait(false);
-        var present = after.ToDictionary(file => file.Path, MirrorPlan.PathComparer);
+        var present = after.Select(file => file.Path).ToHashSet(MirrorPlan.PathComparer);
         foreach (var path in records.Keys.ToList())
         {
-            if (!present.ContainsKey(path)) { records.Remove(path); continue; }
+            if (!present.Contains(path)) { records.Remove(path); continue; }
             records[path] = !written.Contains(path) && listed.TryGetValue(path, out var file)
                 && remote.TryGetValue(path, out var there) && string.Equals(there, records[path].Hash, StringComparison.OrdinalIgnoreCase)
                 ? records[path] with { RemoteSize = file.Size, RemoteModifiedMs = file.Modified.ToUnixTimeMilliseconds() }
@@ -308,11 +311,11 @@ public static class FolderMirrorSync
             {
                 // Written only when it changed: every write there makes a sync tool send the file again.
                 var hash = MirrorPlan.Hash(bytes);
-                if (present.ContainsKey(path) && records.TryGetValue(path, out var last) && string.Equals(last.Hash, hash, StringComparison.OrdinalIgnoreCase)) continue;
+                if (present.Contains(path) && records.TryGetValue(path, out var last) && string.Equals(last.Hash, hash, StringComparison.OrdinalIgnoreCase)) continue;
                 await folder.WriteAsync(treeId, path, bytes, cancellationToken).ConfigureAwait(false);
                 records[path] = new MirrorRecord(hash, -1, -1);
             }
-        if (!present.ContainsKey(ReadmePath))
+        if (!present.Contains(ReadmePath))
             await folder.WriteAsync(treeId, ReadmePath, Encoding.UTF8.GetBytes(Readme), cancellationToken).ConfigureAwait(false);
 
         var report = new MirrorReport(now, pushed, pulled, deletedRemote, removed, conflicts,

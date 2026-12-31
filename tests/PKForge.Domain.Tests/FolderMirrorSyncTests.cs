@@ -6,9 +6,9 @@ using PKForge.Infrastructure;
 namespace PKForge.Domain.Tests;
 
 /// <summary>An in-memory granted folder: path → bytes and a modification stamp.</summary>
-internal sealed class MemoryFolder : IFolderTreeAccess
+internal sealed class MemoryFolder(IEqualityComparer<string>? names = null) : IFolderTreeAccess
 {
-    public readonly Dictionary<string, (byte[] Bytes, DateTimeOffset At)> Files = new(MirrorPlan.PathComparer);
+    public readonly Dictionary<string, (byte[] Bytes, DateTimeOffset At)> Files = new(names ?? MirrorPlan.PathComparer);
     private long _tick = 1_700_000_000_000;
     public int Reads;
 
@@ -100,6 +100,34 @@ public sealed class FolderMirrorSyncTests : IDisposable
         Assert.True(folder.Files.ContainsKey(FolderMirrorSync.ReadmePath));
         Assert.Equal(2, report.Pushed);
         Assert.False(report.Failed);
+    }
+
+    [Fact]
+    public async Task Names_that_differ_only_in_case_are_left_alone_and_the_rest_is_synced()
+    {
+        var device = NewDevice("a");
+        var folder = new MemoryFolder(StringComparer.Ordinal);
+        folder.Put("Album/foto.jpg", [1]);
+        await Sync(device, folder);
+        var local = Path.Combine(device.Root, "album", "foto.jpg");
+        Assert.Equal([1], File.ReadAllBytes(local));
+
+        folder.Put("Album/Foto.jpg", [2]);
+        folder.Put("Album/other.jpg", [3]);
+        folder.Put("readme.txt", [4]); // no part of PKForge reads it, beside its README.txt
+        var report = await Sync(device, folder);
+
+        Assert.Contains(report.LeftAlone, line => line.Contains("foto.jpg", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal([3], File.ReadAllBytes(Path.Combine(device.Root, "album", "other.jpg")));
+        Assert.Equal([1], File.ReadAllBytes(local));
+        Assert.Equal([1], folder.Files["Album/foto.jpg"].Bytes);
+        Assert.Equal([2], folder.Files["Album/Foto.jpg"].Bytes);
+
+        // Once one of them is gone, the other is synced as before.
+        folder.Files.Remove("Album/foto.jpg");
+        report = await Sync(device, folder);
+        Assert.Empty(report.LeftAlone);
+        Assert.Equal([2], File.ReadAllBytes(Assert.Single(Directory.GetFiles(Path.Combine(device.Root, "album"), "*oto.jpg"))));
     }
 
     [Fact]
