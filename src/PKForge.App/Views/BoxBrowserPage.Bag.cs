@@ -22,6 +22,7 @@ public sealed partial class BoxBrowserPage
         private readonly Dictionary<(string Pouch, int Item), int> _pendingCounts = [];
         private readonly SemaphoreSlim _pendingWriteGate = new(1, 1);
         private readonly Dictionary<string, ItemLore?> _lore = new(StringComparer.Ordinal);
+        private readonly IReadOnlyDictionary<int, Engine.MachineMove> _taught;
         private int _pendingRevision;
         private IReadOnlyList<BagPouch> _bag = [];
         private string _status = "", _query = "", _sought = "";
@@ -46,6 +47,7 @@ public sealed partial class BoxBrowserPage
             (_pageHost, _viewModel) = (page, page._viewModel);
             _slotSeed = Math.Max(0, _viewModel.SelectedSlot);
             _itemNames = Session.GetItemNames();
+            _taught = page.IsRomHack ? new Dictionary<int, Engine.MachineMove>() : Engine.MachineMoves.Of(Session);
             _bankStore = IPlatformApplication.Current?.Services.GetService<PKForge.Infrastructure.ItemBankStore>();
             _bankSupported = _bankStore is not null && Engine.ItemBankService.IsSupported(Session);
             Read();
@@ -60,9 +62,15 @@ public sealed partial class BoxBrowserPage
         private BagPouch Pouch => _bag[_page];
 
         /// <summary>What the pouch shows: all of it, or what was searched for.</summary>
-        private IReadOnlyList<BagItem> Items => _sought.Length == 0 ? Pouch.Items : [.. Pouch.Items.Where(x => SpritePack.Letters(ItemName(x.Id)).Contains(SpritePack.Letters(_sought), StringComparison.Ordinal))];
+        private IReadOnlyList<BagItem> Items => _sought.Length == 0 ? Pouch.Items : [.. Pouch.Items.Where(x => SpritePack.Letters(Shown(x.Id)).Contains(SpritePack.Letters(_sought), StringComparison.Ordinal))];
 
         private string ItemName(int id) => id >= 0 && id < _itemNames.Count && _itemNames[id].Length > 0 ? _itemNames[id] : $"#{id}";
+
+        /// <summary>The move a machine teaches here; nothing in a ROM hack, whose machines may teach others.</summary>
+        private Engine.MachineMove? Taught(int id) => _taught.GetValueOrDefault(id);
+
+        /// <summary>The name as it is listed and searched: a machine says its move too, "TM24 Thunderbolt".</summary>
+        private string Shown(int id) => Taught(id) is { } move ? $"{ItemName(id)} {move.Name}" : ItemName(id);
 
         private string OfferName(ItemBankOffer offer) => offer.Place is { } place ? ItemName(place.ItemId) : offer.Entry.Name;
 
@@ -108,7 +116,7 @@ public sealed partial class BoxBrowserPage
             {
                 var item = items[i];
                 var (name, count) = (ItemName(item.Id), Count(item));
-                return (Cell("", EditKind.Line) with { Value = name, Note = ByTouch ? "" : $"×{count}", End = ByTouch ? $"×{count}" : "", Item = name, Numbers = [count] },
+                return (Cell("", EditKind.Line) with { Value = Shown(item.Id), Note = ByTouch ? "" : $"×{count}", End = ByTouch ? $"×{count}" : "", Item = name, Numbers = [count] },
                     new Stop(null, name, "", Turn: can ? new Turn(by => Turned(item, by), () => Nudge(item, item.Count), "Most, one") { Now = () => Count(item), Set = to => Nudge(item, to), Least = 1, Quick = [99] } : null, Verb: "How many"));
             });
             if (items.Count == 0) _empty = _sought.Length > 0 ? $"Nothing named \"{_sought}\" in this pouch." : "Nothing in this pouch yet.";
@@ -161,7 +169,7 @@ public sealed partial class BoxBrowserPage
                 {
                     var (id, name) = (_catalog[i], ItemName(_catalog[i]));
                     var owned = Owned(id);
-                    return (Cell("", EditKind.Tile) with { Value = name, Item = name, End = owned > 0 ? $"×{owned}" : "" },
+                    return (Cell("", EditKind.Tile) with { Value = Taught(id)?.Name ?? name, Item = name, End = owned > 0 ? $"×{owned}" : "" },
                         new Stop(() => PutAsync(id, null), name, owned > 0 ? $"you have {owned}." : "", Verb: "Add"));
                 });
                 if (_catalog.Count == 0) _empty = _query.Length > 0 ? $"Nothing named \"{_query}\" in this pouch." : "This pouch takes nothing more.";
@@ -194,7 +202,7 @@ public sealed partial class BoxBrowserPage
                 Title = _adding ? _fromBank ? "Item Bank" : "Add an item" : title,
                 Aside = _adding ? _fromBank ? title : $"{title}, {_catalog.Count} kinds" : Pouch.Items.Count == 0 ? "" : $"{Pouch.Items.Count} {(Pouch.Items.Count == 1 ? "kind" : "kinds")}, {total:N0} in all",
                 Item = name, Emblem = name is null ? _pages[_page].Icon : null, Name = name ?? title,
-                Note = NoteOf(looked), Facts = facts,
+                Note = OnId() is { } on && Taught(on) is { } move ? NoteOf(move) : NoteOf(looked), Facts = facts,
                 Told = _status.Length > 0 ? _status : scene.Told, More = _status.Length > 0 ? "" : scene.More.Length == 0 && looked?.FirstSeen is { } first ? $"first seen in {first}." : scene.More,
             };
         }
@@ -210,6 +218,10 @@ public sealed partial class BoxBrowserPage
             return string.Join(ByTouch ? ' ' : '\n', new[] { about, held, first }.Where(line => line.Length > 0));
         }
 
+        /// <summary>What a machine teaches, in this game's own type and category.</summary>
+        private string NoteOf(Engine.MachineMove move) =>
+            Cut($"Teaches {move.Name}: {TypeFacts.Name(move.Fact.Type)}, {TypeFacts.CategoryName(move.Fact.Category)}. {move.Fact.Effect}", ByTouch ? 150 : 144);
+
         private static string Cut(string words, int most)
         {
             words = words.ReplaceLineEndings(" ");
@@ -219,6 +231,11 @@ public sealed partial class BoxBrowserPage
         }
 
         private BagItem? Chosen => At("i") is { } i && Items is var items && i < items.Count ? items[i] : null;
+
+        private int? OnId() => !_adding ? Chosen?.Id
+            : At("a") is not { } i ? null
+            : _fromBank ? i < _offers.Count ? _offers[i].Place?.ItemId : null
+            : i < _catalog.Count ? _catalog[i] : null;
 
         private string? OnName() => !_adding ? Chosen is { } item ? ItemName(item.Id) : null
             : At("a") is not { } i ? null
@@ -344,7 +361,7 @@ public sealed partial class BoxBrowserPage
             bool Fits(string name) => needle.Length == 0 || SpritePack.Letters(name).Contains(needle, StringComparison.Ordinal);
             (_catalog, _offers) = ([], []);
             if (!_fromBank)
-                _catalog = [.. Session.GetPouchLegalItems(Pouch.Name).Where(id => id < _itemNames.Count && _itemNames[id].Length > 0 && Fits(_itemNames[id]))
+                _catalog = [.. Session.GetPouchLegalItems(Pouch.Name).Where(id => id < _itemNames.Count && _itemNames[id].Length > 0 && Fits(Shown(id)))
                     .OrderBy(id => _itemNames[id], StringComparer.CurrentCultureIgnoreCase)];
             else if (_bankStore is not null)
             {

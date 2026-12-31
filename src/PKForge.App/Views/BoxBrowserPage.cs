@@ -260,6 +260,11 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         }
     }
 
+    /// <summary>Whether the open save is a ROM hack: the player said so, or its layout looks like one.</summary>
+    private bool IsRomHack =>
+        _layoutRisk?.Kind == LayoutRiskKind.SuspectedHack
+        || DocumentId is { } id && ShelfFilter.IsRomHackChoice(IPlatformApplication.Current?.Services.GetService<ISaveIdentityStore>()?.Get(id)?.GameChoiceId);
+
     private async Task CheckLayoutRiskAsync()
     {
         var documentId = DocumentId;

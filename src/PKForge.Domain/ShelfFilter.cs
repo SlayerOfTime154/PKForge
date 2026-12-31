@@ -78,10 +78,13 @@ public static class ShelfFilter
     /// </summary>
     public static bool IsRomHack(ResolvedSaveIdentity? identity, SaveIdentityGuess? guess)
     {
-        if (identity?.GameChoiceId is { } id)
-            return id.StartsWith("hack-", StringComparison.Ordinal) || IsHackFormat(SaveIdentityRules.FormatOfChoice(id));
+        if (identity?.GameChoiceId is { } id) return IsRomHackChoice(id);
         return IsHackFormat(identity?.Format ?? guess?.Format ?? SaveFormat.Auto);
     }
+
+    /// <summary>Whether the game the player chose for a save is a ROM hack.</summary>
+    public static bool IsRomHackChoice(string? id) =>
+        id is not null && (id.StartsWith("hack-", StringComparison.Ordinal) || IsHackFormat(SaveIdentityRules.FormatOfChoice(id)));
 
     private static bool IsHackFormat(SaveFormat format) =>
         format is SaveFormat.Unbound or SaveFormat.RadicalRed or SaveFormat.GsChronicles
