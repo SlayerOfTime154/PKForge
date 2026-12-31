@@ -315,7 +315,9 @@ public static class DataArchive
             var wasEmpty = bank.GetAll().Count == 0;
             (var fresh, duplicates, unreadable) = SplitBank(staged.Bank, bank);
             // An empty Bank takes the archive's boxes as they were: same slots, names and wallpapers.
-            var deposits = fresh.Select(e => wasEmpty
+            // A box locked here takes no deposit: its Pokémon go to the first free slots of the others.
+            var locked = bank.LockedBoxes;
+            var deposits = fresh.Select(e => wasEmpty && !locked.Contains(e.Box)
                 ? new BankDeposit(staged.Bank.GetData(e.Id), e.Info, e.Box, e.Slot)
                 : new BankDeposit(staged.Bank.GetData(e.Id), e.Info)).ToArray();
             var added = bank.AddMany(deposits);

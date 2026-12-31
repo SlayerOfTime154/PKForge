@@ -165,6 +165,22 @@ public sealed class DataArchiveTests : IDisposable
     }
 
     [Fact]
+    public void ABoxLockedHereSendsItsPokemonToAnotherOne()
+    {
+        FillOldDevice(); // one in the first box, one in the second
+        new FileBankService(Path.Combine(New, "bank")).SetBoxLocked(0, true);
+
+        var result = ImportInto(New, ExportOld(), out var bank, out _);
+
+        Assert.Equal(2, result.BankImported);
+        Assert.Contains(0, bank.LockedBoxes);
+        Assert.DoesNotContain(bank.GetAll(), e => e.Box == 0);
+        var eevee = bank.GetAll().Single(e => e.Info.Species == 133);
+        Assert.Equal((1, 0), (eevee.Box, eevee.Slot)); // its own place, which the other one leaves to it
+        Assert.Equal([1, 1, 1], bank.GetData(bank.GetAll().Single(e => e.Info.Species == 25).Id));
+    }
+
+    [Fact]
     public void IdenticalTwinsBothCome()
     {
         new FileBankService(Path.Combine(Old, "bank")).AddMany([new([4, 4], Info(25), 0, 0), new([4, 4], Info(25), 2, 5)]);
