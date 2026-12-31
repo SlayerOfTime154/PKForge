@@ -5,7 +5,8 @@ public sealed record AvailableAppUpdate(
     string Version,
     string ReleaseUrl,
     string DownloadUrl,
-    long SizeBytes);
+    long SizeBytes,
+    string? Digest = null);
 
 /// <summary>Result of comparing the installed app with GitHub's latest release.</summary>
 public sealed record AppUpdateCheck(
@@ -39,6 +40,14 @@ public static class AppUpdateRules
     /// <summary>Don't-remind-me applies to one release. A newer release always asks again.</summary>
     public static bool ShouldPromptAutomatically(string installed, string candidate, string skipped) =>
         IsNewerVersion(installed, candidate) && !string.Equals(candidate, skipped, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a downloaded file is the one GitHub names in the release ("sha256:" and the hash in hex).
+    /// A release without such a hash can't be checked and passes.
+    /// </summary>
+    public static bool IsReleasedFile(string? digest, byte[] sha256) =>
+        digest is null || !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(digest["sha256:".Length..], Convert.ToHexString(sha256), StringComparison.OrdinalIgnoreCase);
 
     private static bool TryParse(string value, out ReleaseVersion version)
     {

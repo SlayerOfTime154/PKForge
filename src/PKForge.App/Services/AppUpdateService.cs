@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Android.App;
 using PKForge.Domain;
@@ -61,7 +62,8 @@ public sealed class AppUpdateService
         if (string.IsNullOrWhiteSpace(downloadUrl))
             throw NotDownloaded("The release APK has no download URL.");
         var size = asset.TryGetProperty("size", out var sizeElement) && sizeElement.TryGetInt64(out var bytes) ? bytes : 0;
-        var update = new AvailableAppUpdate(version, releaseUrl, downloadUrl, size);
+        var digest = asset.TryGetProperty("digest", out var digestElement) && digestElement.ValueKind == JsonValueKind.String ? digestElement.GetString() : null;
+        var update = new AvailableAppUpdate(version, releaseUrl, downloadUrl, size, digest);
         return new AppUpdateCheck(
             AppUpdateRules.IsNewerVersion(AppInfo.Current.VersionString, update.Version),
             update,
@@ -126,6 +128,15 @@ public sealed class AppUpdateService
                 throw NotDownloaded($"The downloaded update is not a complete APK: {received} bytes.");
             if (total > 0 && received != total)
                 throw NotDownloaded($"The update stopped at {received} of {total} bytes.");
+        }
+
+        byte[] hash;
+        await using (var written = File.OpenRead(temporary))
+            hash = await SHA256.HashDataAsync(written, cancellationToken).ConfigureAwait(false);
+        if (!AppUpdateRules.IsReleasedFile(update.Digest, hash))
+        {
+            File.Delete(temporary);
+            throw NotDownloaded("The downloaded update is not the file the release names.");
         }
 
         File.Move(temporary, destination, overwrite: true);
