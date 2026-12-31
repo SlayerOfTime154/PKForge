@@ -459,6 +459,26 @@ public sealed class MirrorDataSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Box_names_that_cannot_be_read_for_a_moment_are_kept_and_follow_their_boxes()
+    {
+        new BankBoxNames(_root).SetMany([(0, "First"), (1, "Second"), (2, "Third")]);
+        var path = Path.Combine(_root, "box-names.json");
+
+        BankBoxNames names;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            names = new BankBoxNames(_root);
+            names.SetMany([(2, null), (3, "New")]);
+            names.Remap(BankBoxRemap.Swap(4, 0, 3));
+            Assert.Equal("New", names.Get(0));
+        }
+
+        string?[] expected = ["New", "Second", null, "First"];
+        Assert.Equal(expected, Enumerable.Range(0, 4).Select(names.Get));
+        Assert.Equal(expected, Enumerable.Range(0, 4).Select(new BankBoxNames(_root).Get));
+    }
+
+    [Fact]
     public async Task A_history_record_changed_on_two_devices_is_merged_in_place()
     {
         var folder = new MemoryFolder();
